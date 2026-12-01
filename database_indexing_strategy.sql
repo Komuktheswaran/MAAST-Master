@@ -159,7 +159,47 @@ IF EXISTS (
         AND object_id = OBJECT_ID('MX_STAGEMASTER')
 ) BEGIN PRINT 'Dropping IX_MX_STAGEMASTER_StageID...';
 DROP INDEX IX_MX_STAGEMASTER_StageID ON MX_STAGEMASTER;
-END PRINT 'Existing indexes dropped successfully.';
+END
+-- Also drop the indexes this script creates (Step 2), so the script can be re-run safely
+DECLARE @ix TABLE (IndexName SYSNAME, TableName SYSNAME);
+INSERT INTO @ix (IndexName, TableName) VALUES
+    ('IX_Mx_ATDEventTrn_UserID_DateTime', 'Mx_ATDEventTrn'),
+    ('IX_Mx_ATDEventTrn_Date_UserID', 'Mx_ATDEventTrn'),
+    ('IX_Mx_UserShifts_DateRange_User', 'Mx_UserShifts'),
+    ('IX_Mx_UserShifts_User_Date', 'Mx_UserShifts'),
+    ('IX_Mx_UserShifts_LINE_Date', 'Mx_UserShifts'),
+    ('IX_Mx_Userswap_Date_SwapUser', 'Mx_Userswap'),
+    ('IX_Mx_Userswap_OrigUser_Date', 'Mx_Userswap'),
+    ('IX_Mx_UserJobCard_User_Date', 'Mx_UserJobCard'),
+    ('IX_Mx_UserJobCard_Date_User', 'Mx_UserJobCard'),
+    ('IX_Mx_UserLeaveMaster_User_Date', 'Mx_UserLeaveMaster'),
+    ('IX_Mx_UserLeaveMaster_Date_User', 'Mx_UserLeaveMaster'),
+    ('IX_MX_USERMST_UserID_Active', 'MX_USERMST'),
+    ('IX_MX_USERMST_Active', 'MX_USERMST'),
+    ('IX_Mx_ShiftMst_SFTID', 'Mx_ShiftMst'),
+    ('IX_MX_STAGEMASTER_StageID', 'MX_STAGEMASTER'),
+    ('IX_Mx_UserLogin_UserID_Password', 'Mx_UserLogin'),
+    ('IX_Mx_UserSkills_UserID_Stage', 'Mx_UserSkills'),
+    ('IX_Mx_UserSkills_Skill', 'Mx_UserSkills'),
+    ('IX_MX_SKILLMASTER_SkillID', 'MX_SKILLMASTER'),
+    ('IX_Mx_JobCardWeightage_Category', 'Mx_JobCardWeightage');
+DECLARE @i SYSNAME, @t SYSNAME, @sql NVARCHAR(500);
+DECLARE ix_cur CURSOR LOCAL FAST_FORWARD FOR SELECT IndexName, TableName FROM @ix;
+OPEN ix_cur;
+FETCH NEXT FROM ix_cur INTO @i, @t;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = @i AND object_id = OBJECT_ID(@t))
+    BEGIN
+        PRINT 'Dropping ' + @i + '...';
+        SET @sql = N'DROP INDEX ' + QUOTENAME(@i) + N' ON ' + QUOTENAME(@t) + N';';
+        EXEC sp_executesql @sql;
+    END
+    FETCH NEXT FROM ix_cur INTO @i, @t;
+END
+CLOSE ix_cur;
+DEALLOCATE ix_cur;
+PRINT 'Existing indexes dropped successfully.';
 PRINT '';
 GO -- ========================================
     -- SECTION 2: CREATE OPTIMIZED INDEXES
@@ -200,9 +240,9 @@ GO -- ========================================
     -- ========================================
     PRINT 'Creating indexes on Mx_Userswap...';
 -- Primary swap lookup
-CREATE NONCLUSTERED INDEX IX_Mx_Userswap_Date_SwapUser ON Mx_Userswap(Shift_date, Swap_userid) INCLUDE (Shift_id, stage_id, LINE, USERID) WITH (FILLFACTOR = 90, ONLINE = OFF);
--- Original user lookup (for NOT EXISTS checks)
-CREATE NONCLUSTERED INDEX IX_Mx_Userswap_OrigUser_Date ON Mx_Userswap(USERID, Shift_date) INCLUDE (Swap_userid) WITH (FILLFACTOR = 90, ONLINE = OFF);
+CREATE NONCLUSTERED INDEX IX_Mx_Userswap_Date_SwapUser ON Mx_Userswap(Shift_date, Swap_userid) INCLUDE (Shift_id, stage_id, LINE, Absent_userid) WITH (FILLFACTOR = 90, ONLINE = OFF);
+-- Original (absent) user lookup; Mx_Userswap has no USERID column, the original user is Absent_userid
+CREATE NONCLUSTERED INDEX IX_Mx_Userswap_OrigUser_Date ON Mx_Userswap(Absent_userid, Shift_date) INCLUDE (Swap_userid) WITH (FILLFACTOR = 90, ONLINE = OFF);
 PRINT '✓ Mx_Userswap indexes created';
 GO -- ========================================
     -- TABLE: Mx_UserJobCard (Job Card Data)
@@ -299,7 +339,8 @@ GO -- ========================================
 PRINT '========================================';
 PRINT 'STEP 3: Updating Statistics (FULLSCAN)';
 PRINT '========================================';
-GO PRINT 'Updating statistics on Mx_ATDEventTrn...';
+GO
+PRINT 'Updating statistics on Mx_ATDEventTrn...';
 UPDATE STATISTICS Mx_ATDEventTrn WITH FULLSCAN;
 PRINT 'Updating statistics on Mx_UserShifts...';
 UPDATE STATISTICS Mx_UserShifts WITH FULLSCAN;
@@ -336,7 +377,7 @@ SELECT OBJECT_NAME(i.object_id) AS TableName,
     i.name AS IndexName,
     i.type_desc AS IndexType,
     STATS_DATE(i.object_id, i.index_id) AS LastStatisticsUpdate,
-    p.rows AS RowCount
+    p.rows AS [RowCount]
 FROM sys.indexes i
     INNER JOIN sys.partitions p ON i.object_id = p.object_id
     AND i.index_id = p.index_id
