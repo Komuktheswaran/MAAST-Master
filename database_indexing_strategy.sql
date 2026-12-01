@@ -175,10 +175,12 @@ GO -- ========================================
 PRINT 'Creating indexes on Mx_ATDEventTrn...';
 -- Primary lookup index for attendance queries
 -- Used in: Job Report, Attendance Report, Leave Management
-CREATE NONCLUSTERED INDEX IX_Mx_ATDEventTrn_UserID_DateTime ON Mx_ATDEventTrn(USERID, Edatetime) INCLUDE (Edatetime) -- Redundant but helps with MIN/MAX operations
+CREATE NONCLUSTERED INDEX IX_Mx_ATDEventTrn_UserID_DateTime ON Mx_ATDEventTrn(USERID, Edatetime) -- Edatetime is already a key column; listing it in INCLUDE as well is rejected by SQL Server
 WITH (FILLFACTOR = 90, ONLINE = OFF);
 -- Date-range queries (for dashboard, reports)
-CREATE NONCLUSTERED INDEX IX_Mx_ATDEventTrn_Date_UserID ON Mx_ATDEventTrn(CAST(Edatetime AS DATE), USERID) WITH (FILLFACTOR = 85, ONLINE = OFF);
+-- SQL Server cannot index an expression such as CAST(Edatetime AS DATE), so the raw
+-- column is indexed; predicates like CAST(Edatetime AS DATE) = @d still seek on it.
+CREATE NONCLUSTERED INDEX IX_Mx_ATDEventTrn_Date_UserID ON Mx_ATDEventTrn(Edatetime, USERID) WITH (FILLFACTOR = 85, ONLINE = OFF);
 PRINT '✓ Mx_ATDEventTrn indexes created';
 GO -- ========================================
     -- TABLE: Mx_UserShifts (User Shift Assignments)
@@ -186,7 +188,7 @@ GO -- ========================================
     -- ========================================
     PRINT 'Creating indexes on Mx_UserShifts...';
 -- Primary lookup index for shift assignments
-CREATE NONCLUSTERED INDEX IX_Mx_UserShifts_DateRange_User ON Mx_UserShifts(Shift_date_from, USERID) INCLUDE (SHIFT_ID, stage_id, LINE, Shift_date_from) WITH (FILLFACTOR = 90, ONLINE = OFF);
+CREATE NONCLUSTERED INDEX IX_Mx_UserShifts_DateRange_User ON Mx_UserShifts(Shift_date_from, USERID) INCLUDE (SHIFT_ID, stage_id, LINE) WITH (FILLFACTOR = 90, ONLINE = OFF);
 -- Reverse lookup (User -> Shifts)
 CREATE NONCLUSTERED INDEX IX_Mx_UserShifts_User_Date ON Mx_UserShifts(USERID, Shift_date_from) INCLUDE (SHIFT_ID, stage_id, LINE) WITH (FILLFACTOR = 90, ONLINE = OFF);
 -- LINE-based filtering
